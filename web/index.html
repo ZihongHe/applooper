@@ -9,7 +9,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
-    <link rel="stylesheet" href="./styles.css?v=300" />
+    <link rel="stylesheet" href="./styles.css?v=301" />
     <title>AppLooper</title>
   </head>
   <body>
@@ -136,7 +136,21 @@
         </div>
         <label><span data-i18n="audience">Who is it for?</span><input id="audienceInput" required maxlength="300" data-i18n-placeholder="audiencePlaceholder" placeholder="For example: busy parents" /></label>
         <label><span data-i18n="appType">Application type</span><input id="appTypeInput" required maxlength="200" data-i18n-placeholder="typePlaceholder" placeholder="For example: meal planner" /></label>
-        <label><span data-i18n="description">Description</span><textarea id="needsInput" required rows="4" maxlength="8000" data-i18n-placeholder="descriptionPlaceholder" placeholder="Describe the application and its main requirements."></textarea></label>
+        <label><span data-i18n="description">Description</span><textarea id="needsInput" required rows="4" maxlength="8000" data-i18n-placeholder="descriptionPlaceholder" placeholder="For example: plan a week of family dinners and create the shopping list"></textarea></label>
+        <section class="requirement-panel" id="requirementPanel" aria-live="polite" hidden>
+          <div class="requirement-heading"><strong data-i18n="gateTitle">Feasibility judgment</strong><span class="requirement-decision" id="gateDecision"></span></div>
+          <p id="gateReason"></p>
+          <div id="frozenRequirement">
+            <strong data-i18n="frozenRequirement">Frozen requirement</strong>
+            <dl>
+              <dt data-i18n="audience">Who is it for?</dt><dd id="frozenAudience"></dd>
+              <dt data-i18n="appType">Application type</dt><dd id="frozenAppType"></dd>
+              <dt data-i18n="description">Description</dt><dd id="frozenProblem"></dd>
+            </dl>
+            <p class="requirement-help" data-i18n="frozenHelp">Development starts from this requirement after you confirm it.</p>
+          </div>
+          <p class="requirement-help" id="gateNotice"></p>
+        </section>
         <fieldset>
           <legend data-i18n="codingAgent">Coding agent</legend>
           <label class="radio-row"><input type="radio" name="codingAgent" value="codex" checked /><span>Codex CLI</span><small id="codexStatus"></small></label>
@@ -147,12 +161,12 @@
         <p class="error" id="createError" role="alert" hidden></p>
         <div class="dialog-actions">
           <button class="secondary" id="cancelCreateButton" type="button" data-i18n="cancel">Cancel</button>
-          <button class="primary" id="createSubmitButton" type="submit" data-i18n="create">Create</button>
+          <button class="primary" id="createSubmitButton" type="submit" data-i18n="checkRequirement">Check requirement</button>
         </div>
       </form>
     </dialog>
 
     <div class="toast" id="toast" role="status" hidden></div>
-    <script src="./app.js?v=300" defer></script>
+    <script src="./app.js?v=301" defer></script>
   </body>
 </html>

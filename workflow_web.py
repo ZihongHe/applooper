@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Iterator, Mapping
 
 import workflow_agent
+import application_gate
 import applooper_i18n as app_i18n
 from surface_gateway import SurfaceGatewayError, SurfaceOriginGateway
 from surface_runtime import (
@@ -2942,6 +2943,10 @@ class WorkflowWebService:
         self.remote_access: dict[str, str] = {"mode": "local", "url": ""}
         self._pairing_lock = threading.RLock()
         self._pairing: dict[str, Any] | None = None
+        self._admission_lock = threading.Lock()
+        self._admitted_requirements: collections.OrderedDict[
+            str, dict[str, Any]
+        ] = collections.OrderedDict()
         self._preview_token_lock = threading.RLock()
         self._preview_signing_key_path = (
             workflow_agent.state_home() / "web-auth" / "preview-capability.key"
@@ -4470,6 +4475,7 @@ class WorkflowWebService:
             "api_features": {
                 "source_export": True,
                 "local_workspaces": True,
+                "application_gate": True,
             },
         }
 
@@ -5401,6 +5407,63 @@ class WorkflowWebService:
             "暂时无法创建独立应用工作区，请稍后重试",
         )
 
+    def application_gate(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Judge the owner's initial intent and return the frozen requirement to confirm."""
+
+        audience = self._required_text(payload, "audience", application_gate.TARGET_USER_LIMIT)
+        app_type = self._required_text(payload, "app_type", application_gate.APP_TYPE_LIMIT)
+        needs = self._required_text(payload, "needs", application_gate.PROBLEM_LIMIT)
+        ui_locale = self._normalize_ui_locale(str(payload.get("locale") or "zh-CN"))
+        result = application_gate.application_gate(
+            audience, app_type, needs, locale=ui_locale,
+        )
+        if result.get("decision") in {"PASS", "REPHRASE"}:
+            with self._admission_lock:
+                admitted = self._admitted_requirements
+                admitted[str(result["frozen_requirement_hash"])] = {
+                    "decision": str(result.get("decision") or ""),
+                    "reason": str(result.get("reason") or "")[:500],
+                    "source": str(result.get("source") or "")[:120],
+                    "policy_code": str(result.get("policy_code") or "")[:80],
+                }
+                while len(admitted) > 256:
+                    admitted.popitem(last=False)
+        return result
+
+    def _confirmed_admission(
+        self,
+        payload: dict[str, Any],
+        audience: str,
+        app_type: str,
+        needs: str,
+    ) -> dict[str, Any]:
+        """Return the admission record of the frozen requirement the owner confirmed."""
+
+        english = self._normalize_ui_locale(str(payload.get("locale") or "zh-CN")) == "en"
+        frozen_hash = application_gate.frozen_requirement_hash({
+            "target_user": audience,
+            "app_type": app_type,
+            "problem": needs,
+        })
+        with self._admission_lock:
+            admission = self._admitted_requirements.get(frozen_hash)
+        if admission is None or str(payload.get("frozen_requirement_hash") or "") != frozen_hash:
+            message = app_i18n.pair(
+                "请先检查需求，并确认冻结需求后再创建应用",
+                "Check the requirement and confirm the frozen requirement before creating the application",
+            )
+            raise APIError(
+                HTTPStatus.CONFLICT,
+                "requirement_not_confirmed",
+                message[app_i18n.EN] if english else message[app_i18n.ZH],
+                message_i18n=message,
+            )
+        return {
+            **admission,
+            "frozen_requirement_hash": frozen_hash,
+            "confirmed_at": utcnow(),
+        }
+
     def create_app(self, payload: dict[str, Any], *, upload_owner: str = "") -> dict[str, Any]:
         coding_agent = payload.get("coding_agent", "claude")
         if not isinstance(coding_agent, str) or coding_agent not in CODING_AGENTS:
@@ -5421,6 +5484,7 @@ class WorkflowWebService:
         audience = self._required_text(payload, "audience", 300)
         app_type = self._required_text(payload, "app_type", 200)
         needs = self._required_text(payload, "needs", 8_000)
+        admission = self._confirmed_admission(payload, audience, app_type, needs)
         raw_max_rounds = payload.get("max_rounds", 20)
         if isinstance(raw_max_rounds, bool):
             raise APIError(HTTPStatus.BAD_REQUEST, "invalid_max_rounds", "max_rounds 必须是整数")
@@ -5623,7 +5687,8 @@ class WorkflowWebService:
                     "max_rounds": max_rounds,
                     "strict_round_limit": strict_round_limit,
                     "ui_locale": ui_locale,
-                    "frozen_requirement_hash": str(payload.get("frozen_requirement_hash") or "")[:96],
+                    "frozen_requirement_hash": admission["frozen_requirement_hash"],
+                    "admission": admission,
                     "capability_manifest": capability_manifest,
                     "workspace": str(workspace),
                     "isolated_workspace": isolated_workspace,
@@ -17082,6 +17147,12 @@ class WorkflowRequestHandler(BaseHTTPRequestHandler):
                 owner=self._workspace_upload_owner(),
             )
             self._send_json(HTTPStatus.CREATED, result)
+            return
+        if path.rstrip("/") == "/api/application-gate":
+            self._send_json(
+                HTTPStatus.OK,
+                self.service.application_gate(self._read_json()),
+            )
             return
         if path.rstrip("/") == "/api/apps":
             self._send_json(

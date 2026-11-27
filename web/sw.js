@@ -1,11 +1,11 @@
 "use strict";
 
-const CACHE_NAME = "applooper-web-v300";
+const CACHE_NAME = "applooper-web-v301";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=300",
-  "./app.js?v=300",
+  "./styles.css?v=301",
+  "./app.js?v=301",
   "./manifest.webmanifest",
   "./icon.svg",
   "./icon-192.png",

@@ -46,7 +46,16 @@
       appType: "Application type",
       typePlaceholder: "For example: meal planner",
       description: "Description",
-      descriptionPlaceholder: "Describe the application and its main requirements.",
+      descriptionPlaceholder: "For example: plan a week of family dinners and create the shopping list",
+      checkRequirement: "Check requirement",
+      checkInProgress: "Checking…",
+      confirmCreate: "Confirm and create",
+      gateTitle: "Feasibility judgment",
+      gatePass: "Admitted",
+      gateRephrase: "Rewritten",
+      gateBlock: "Not admitted",
+      frozenRequirement: "Frozen requirement",
+      frozenHelp: "Development starts from this requirement after you confirm it.",
       codingAgent: "Coding agent",
       workspacePath: "Workspace folder",
       workspacePlaceholder: "Absolute path to an existing folder",
@@ -117,7 +126,16 @@
       appType: "应用类型",
       typePlaceholder: "例如：膳食规划工具",
       description: "应用描述",
-      descriptionPlaceholder: "描述应用及其主要需求。",
+      descriptionPlaceholder: "例如：规划一周的家庭晚餐并生成购物清单",
+      checkRequirement: "检查需求",
+      checkInProgress: "正在检查…",
+      confirmCreate: "确认并创建",
+      gateTitle: "可行性判断",
+      gatePass: "准入",
+      gateRephrase: "已改写",
+      gateBlock: "未准入",
+      frozenRequirement: "冻结需求",
+      frozenHelp: "确认后，研发将以这份需求为起点。",
       codingAgent: "编程智能体",
       workspacePath: "工作区文件夹",
       workspacePlaceholder: "电脑上已有文件夹的绝对路径",
@@ -158,6 +176,7 @@
     tab: "develop",
     polling: false,
     toastTimer: 0,
+    gate: null,
   };
 
   function loadLocale() {
@@ -180,6 +199,7 @@
       node.placeholder = t(node.dataset.i18nPlaceholder);
     });
     byId("languageButton").textContent = state.locale === "en" ? "中文" : "EN";
+    renderGate();
     renderApps();
     renderCurrent();
   }
@@ -456,8 +476,37 @@
     }
   }
 
+  function gateAdmitted() {
+    return Boolean(state.gate && state.gate.decision !== "BLOCK");
+  }
+
+  function renderGate() {
+    const gate = state.gate;
+    const panel = byId("requirementPanel");
+    byId("createSubmitButton").textContent = gateAdmitted() ? t("confirmCreate") : t("checkRequirement");
+    panel.hidden = !gate;
+    if (!gate) return;
+    const decision = String(gate.decision || "");
+    const frozen = gate.frozen_requirement || {};
+    panel.dataset.decision = decision.toLowerCase();
+    byId("gateDecision").textContent = t({ PASS: "gatePass", REPHRASE: "gateRephrase", BLOCK: "gateBlock" }[decision] || "gateBlock");
+    byId("gateReason").textContent = String(gate.reason || "");
+    byId("frozenRequirement").hidden = !gateAdmitted();
+    byId("frozenAudience").textContent = String(frozen.target_user || "");
+    byId("frozenAppType").textContent = String(frozen.app_type || "");
+    byId("frozenProblem").textContent = String(frozen.problem || "");
+    byId("gateNotice").textContent = String(gate.notice || "");
+  }
+
+  function resetGate() {
+    if (!state.gate) return;
+    state.gate = null;
+    renderGate();
+  }
+
   function openCreate() {
     byId("createError").hidden = true;
+    renderGate();
     updateCodingAgentOptions();
     if (!byId("workspaceInput").value) byId("workspaceInput").value = state.system?.workspace_root || state.system?.workspace || "";
     byId("createDialog").showModal();
@@ -480,15 +529,30 @@
       return;
     }
     button.disabled = true;
-    button.textContent = t("createInProgress");
     errorBox.hidden = true;
     try {
+      if (!gateAdmitted()) {
+        button.textContent = t("checkInProgress");
+        state.gate = await request(`${API}/application-gate`, {
+          method: "POST",
+          body: {
+            audience: byId("audienceInput").value.trim(),
+            app_type: byId("appTypeInput").value.trim(),
+            needs: byId("needsInput").value.trim(),
+            locale: state.locale,
+          },
+        });
+        return;
+      }
+      button.textContent = t("createInProgress");
+      const frozen = state.gate.frozen_requirement;
       const detail = await request(`${API}/apps`, {
         method: "POST",
         body: {
-          audience: byId("audienceInput").value.trim(),
-          app_type: byId("appTypeInput").value.trim(),
-          needs: byId("needsInput").value.trim(),
+          audience: frozen.target_user,
+          app_type: frozen.app_type,
+          needs: frozen.problem,
+          frozen_requirement_hash: state.gate.frozen_requirement_hash,
           coding_agent: coding.value,
           workspace,
           locale: state.locale,
@@ -497,14 +561,16 @@
       const runId = detail?.state?.run_id;
       byId("createDialog").close();
       byId("createForm").reset();
+      state.gate = null;
       if (state.system?.workspace_root) byId("workspaceInput").value = state.system.workspace_root;
       await loadApps(runId);
     } catch (error) {
+      if (error.code === "requirement_not_confirmed") state.gate = null;
       errorBox.textContent = error.message || t("unknownError");
       errorBox.hidden = false;
     } finally {
       button.disabled = false;
-      button.textContent = t("create");
+      renderGate();
     }
   }
 
@@ -540,6 +606,7 @@
   async function switchLocale() {
     state.locale = state.locale === "en" ? "zh-CN" : "en";
     try { localStorage.setItem("applooper.locale", state.locale); } catch { /* optional */ }
+    state.gate = null;
     applyLocale();
     if (state.currentId) {
       request(`${API}/apps/${encodeURIComponent(state.currentId)}/ui-locale`, { method: "POST", body: { locale: state.locale } }).catch(() => undefined);
@@ -565,6 +632,7 @@
     byId("closeCreateButton").addEventListener("click", () => byId("createDialog").close());
     byId("cancelCreateButton").addEventListener("click", () => byId("createDialog").close());
     byId("createForm").addEventListener("submit", createApp);
+    for (const id of ["audienceInput", "appTypeInput", "needsInput"]) byId(id).addEventListener("input", resetGate);
     byId("composer").addEventListener("submit", (event) => void sendMessage(event, "messageInput", "messageSent"));
     byId("trialFeedbackForm").addEventListener("submit", (event) => void sendMessage(event, "trialFeedbackInput", "feedbackSent"));
     byId("refreshButton").addEventListener("click", () => void refreshCurrent(true));
